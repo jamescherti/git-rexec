@@ -82,6 +82,18 @@ def parse_args() -> argparse.Namespace:
         default=[],
         help="Exclude a specific directory and all of its subdirectories",
     )
+
+    parser.add_argument(
+        "-u",
+        "--unrestricted",
+        action="store_true",
+        help=(
+            "Ignore all restrictions: do not honor --exclude-dir entries or "
+            ".git-rexec-ignore marker files"
+        ),
+        default=False,
+    )
+
     parser.add_argument(
         "-p",
         "--parallel",
@@ -230,6 +242,7 @@ def _run() -> None:
             args.max_workers,
             args.exclude_dir,
             args.include_sub_repos,
+            args.unrestricted,
         )
     except (OSError, subprocess.CalledProcessError) as err:
         print(f"Error discovering repositories: {err}", file=sys.stderr)
@@ -248,7 +261,10 @@ def _run() -> None:
     else:
         try:
             processed_repos = execute_parallel_tasks(
-                repos, exec_parallel_cmd, if_exec_cmd, args.max_workers,
+                repos,
+                exec_parallel_cmd,
+                if_exec_cmd,
+                args.max_workers,
                 args.exit_on_error,
             )
         except RuntimeError as err:

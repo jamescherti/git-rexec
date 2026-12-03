@@ -87,6 +87,7 @@ def is_ignored_directory(directory: Path) -> bool:
 def git_find_repo(
     resolved_roots: Iterable[Path],
     resolved_exclude_paths: set[Path] | list[Path] | None = None,
+    unrestricted: bool = False,
 ) -> tuple[set[Path], set[Path]]:
     """Recursively find all Git repositories under the supplied roots.
 
@@ -97,16 +98,21 @@ def git_find_repo(
     :param resolved_roots: A collection of resolved directories to scan together.
     :param resolved_exclude_paths: Resolved directories to exclude to optimize
         traversal.
+    :param unrestricted: When True, ignore exclusion paths and ignore
+        markers, visiting every directory.
     :return: A tuple containing standard repository paths and worktrees paths.
     """
-    # Filter out scan roots that are explicitly excluded or contain an ignore marker in
-    # their directory hierarchy, preventing unnecessary traversal.
-    eligible_scan_roots: set[Path] = {
-        directory
-        for directory in resolved_roots
-        if not is_excluded(directory, resolved_exclude_paths)
-        and not is_ignored_directory(directory)
-    }
+    if unrestricted:
+        eligible_scan_roots: set[Path] = set(resolved_roots)
+    else:
+        # Filter out scan roots that are explicitly excluded or contain an ignore
+        # marker in their directory hierarchy, preventing unnecessary traversal.
+        eligible_scan_roots = {
+            directory
+            for directory in resolved_roots
+            if not is_excluded(directory, resolved_exclude_paths)
+            and not is_ignored_directory(directory)
+        }
 
     # Preserve explicitly supplied roots, including nested roots, while preventing their
     # discovery through parent roots from causing duplicate directory scans.
@@ -149,10 +155,12 @@ def git_find_repo(
                             # Skip excluded or ignored directories, as well as
                             # explicitly supplied scan roots that are already scheduled,
                             # to prevent redundant directory scans.
-                            if (
-                                entry_path in eligible_scan_roots
-                                or is_excluded(entry_path, resolved_exclude_paths)
-                                or has_ignore_marker(entry_path)
+                            if entry_path in eligible_scan_roots or (
+                                not unrestricted
+                                and (
+                                    is_excluded(entry_path, resolved_exclude_paths)
+                                    or has_ignore_marker(entry_path)
+                                )
                             ):
                                 # Excluded or already scheduled as a scan root
                                 continue
@@ -175,12 +183,15 @@ def get_sub_repos(
     git_backend: GitBackend,
     resolved_repo_path: Path,
     resolved_exclude_paths: set[Path] | list[Path] | None = None,
+    unrestricted: bool = False,
 ) -> set[Path]:
     """Extract worktrees and submodules from a Git repository or worktree.
 
     :param git_backend: The GitBackend instance for plumbing operations.
     :param resolved_repo_path: The path to the standard repository or worktree.
     :param resolved_exclude_paths: Resolved directories to exclude.
+    :param unrestricted: When True, ignore exclusion paths and ignore
+        markers.
     :return: A set of absolute paths to worktrees and submodules.
     """
     sub_repos: set[Path] = set()
@@ -192,8 +203,13 @@ def get_sub_repos(
                 current_worktree != resolved_repo_path
                 and current_worktree.is_dir()
                 and (current_worktree / ".git").exists()
-                and not is_excluded(current_worktree, resolved_exclude_paths)
-                and not is_ignored_directory(current_worktree)
+                and (
+                    unrestricted
+                    or (
+                        not is_excluded(current_worktree, resolved_exclude_paths)
+                        and not is_ignored_directory(current_worktree)
+                    )
+                )
             ):
                 sub_repos.add(current_worktree)
 
@@ -203,8 +219,13 @@ def get_sub_repos(
             if (
                 sm_path != resolved_repo_path
                 and sm_path.is_dir()
-                and not is_excluded(sm_path, resolved_exclude_paths)
-                and not is_ignored_directory(sm_path)
+                and (
+                    unrestricted
+                    or (
+                        not is_excluded(sm_path, resolved_exclude_paths)
+                        and not is_ignored_directory(sm_path)
+                    )
+                )
             ):
                 sub_repos.add(sm_path)
 
@@ -238,12 +259,13 @@ def format_parallel_output(
     return header + indented_body
 
 
-def discover_repos(
+def discover_repos(  # noqa: PLR0913, PLR0917
     git_backend: GitBackend,
     directories: Iterable[Path],
     max_workers: int,
     exclude_dirs: list[str],
     include_sub_repos: bool,
+    unrestricted: bool = False,
 ) -> set[Path]:
     """Discover Git repositories across all scan roots in one traversal.
 
@@ -252,19 +274,27 @@ def discover_repos(
     :param max_workers: Maximum number of threads/workers.
     :param exclude_dirs: Directories to exclude.
     :param include_sub_repos: Whether to include sub-repositories.
+    :param unrestricted: When True, ignore --exclude-dir entries and
+        .git-rexec-ignore marker files.
     :return: A set of repository root paths.
     """
-    resolved_ex_dirs: set[Path] = {Path(ex_dir).resolve() for ex_dir in exclude_dirs}
+    resolved_ex_dirs: set[Path] = (
+        set() if unrestricted else {Path(ex_dir).resolve() for ex_dir in exclude_dirs}
+    )
 
     resolved_scan_roots: set[Path] = set()
     for directory in {path.resolve() for path in directories}:
-        if is_excluded(directory, resolved_ex_dirs) or is_ignored_directory(directory):
+        if not unrestricted and (
+            is_excluded(directory, resolved_ex_dirs) or is_ignored_directory(directory)
+        ):
             continue
 
         resolved_scan_roots.add(git_backend.toplevel(directory) or directory)
 
     # Find repositories and worktrees
-    git_repos, git_worktrees = git_find_repo(resolved_scan_roots, resolved_ex_dirs)
+    git_repos, git_worktrees = git_find_repo(
+        resolved_scan_roots, resolved_ex_dirs, unrestricted
+    )
 
     # Extract and append sub-repositories concurrently if requested
     if include_sub_repos:
@@ -280,7 +310,11 @@ def discover_repos(
                     # worktrees
                     futures: list[Future[set[Path]]] = [
                         executor.submit(
-                            get_sub_repos, git_backend, repo, resolved_ex_dirs
+                            get_sub_repos,
+                            git_backend,
+                            repo,
+                            resolved_ex_dirs,
+                            unrestricted,
                         )
                         for repo in candidates
                     ]

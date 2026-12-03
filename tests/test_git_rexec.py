@@ -630,6 +630,39 @@ def test_discover_repos_root_excluded(tmp_path: Path) -> None:
     assert repos == set()
 
 
+def test_discover_repos_unrestricted_ignores_all_restrictions(tmp_path: Path) -> None:
+    """unrestricted=True ignores --exclude-dir entries and .git-rexec-ignore markers."""
+    backend = git_rexec.git_backend.GitBackend(backend="git")
+    top = tmp_path / "top"
+    excluded_repo = tmp_path / "excluded" / "repo"
+    ignored_repo = tmp_path / "ignored" / "repo"
+    for repo in (top, excluded_repo, ignored_repo):
+        (repo / ".git").mkdir(parents=True)
+    (ignored_repo / ".git-rexec-ignore").touch()
+
+    with patch.object(backend, "toplevel", return_value=None):
+        restricted = git_rexec.git_discovery.discover_repos(
+            git_backend=backend,
+            directories=[tmp_path],
+            max_workers=1,
+            exclude_dirs=[str(tmp_path / "excluded")],
+            include_sub_repos=False,
+        )
+        unrestricted = git_rexec.git_discovery.discover_repos(
+            git_backend=backend,
+            directories=[tmp_path],
+            max_workers=1,
+            exclude_dirs=[str(tmp_path / "excluded")],
+            include_sub_repos=False,
+            unrestricted=True,
+        )
+
+    # Restrictions apply: excluded dir skipped, ignore marker honored
+    assert restricted == {top}
+    # Unrestricted: both restrictions are bypassed
+    assert unrestricted == {top, excluded_repo, ignored_repo}
+
+
 # ---------------------------------------------------------------------------
 # execute_parallel_tasks
 # ---------------------------------------------------------------------------
@@ -730,6 +763,18 @@ def test_parse_args_jobs_zero_becomes_one(monkeypatch: pytest.MonkeyPatch) -> No
     assert args.max_workers == 1
 
 
+def test_parse_args_unrestricted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """-u/--unrestricted sets unrestricted; default is False."""
+    monkeypatch.setattr(sys, "argv", ["git-rexec", "--unrestricted", "--print"])
+    assert git_rexec.cli.parse_args().unrestricted is True
+
+    monkeypatch.setattr(sys, "argv", ["git-rexec", "-u", "--print"])
+    assert git_rexec.cli.parse_args().unrestricted is True
+
+    monkeypatch.setattr(sys, "argv", ["git-rexec", "--print"])
+    assert git_rexec.cli.parse_args().unrestricted is False
+
+
 def test_parse_args_invalid_jobs_type(monkeypatch: pytest.MonkeyPatch) -> None:
     """Exit with error when --jobs is not an integer string."""
     monkeypatch.setattr(sys, "argv", ["git-rexec", "-j", "foo", "--print"])
@@ -774,6 +819,7 @@ def _make_args(**overrides: object) -> argparse.Namespace:
     defaults: dict[str, Any] = {
         "directories": None,
         "exclude_dir": [],
+        "unrestricted": False,
         "parallel": False,
         "exit_on_error": False,
         "if_exec": None,

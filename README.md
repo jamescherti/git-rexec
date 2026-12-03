@@ -43,6 +43,11 @@ Example 6: Print the paths of all discovered Git repositories:
 git-rexec --print
 ```
 
+Example 7: Ignore all discovery restrictions (`--exclude-dir` entries and `.git-rexec-ignore` marker files), so that every Git repository under the search path is discovered (`-u` or `--unrestricted`), and print the paths of all of them:
+```bash
+git-rexec -u --print
+```
+
 If this helps your workflow, please support the project by **⭐ starring git-rexec on GitHub** and sharing it on your website, blog, Mastodon, Reddit, X, LinkedIn, or other social media platforms to help more Git users discover its benefits.
 
 ## Features
@@ -52,6 +57,7 @@ If this helps your workflow, please support the project by **⭐ starring git-re
 - Execute shell commands across multiple repositories in parallel using worker threads.
 - Filter target repositories based on the exit code of a conditional check (`--if-exec`).
 - Exclude specific directories from the search path.
+- Optionally ignore all discovery restrictions (`--exclude-dir` entries and `.git-rexec-ignore` marker files) with `-u` or `--unrestricted`.
 - Export discovered repository paths for integration with other shell tools (using `--print` or `--print0`).
 - Optional `pygit2` dependency speeds up discovery across large directory trees by using libgit2 bindings instead of spawning `git` subprocesses.
 - Optional `colorama` dependency provides color coded terminal output for better visibility and easier parsing of parallel execution results.
@@ -123,39 +129,35 @@ git-rexec [OPTIONS] -- [exec_cmd ...]
 ### Options
 
 ```
-usage: git-rexec [-h] [-C DIRECTORY] [--exclude-dir EXCLUDE_DIR] [-p] [-e]
-                 [-i IF_EXEC] [-j MAX_WORKERS] [-q] [-s] [--print] [--print0]
+usage: git-rexec [-h] [-C DIRECTORY] [--exclude-dir EXCLUDE_DIR] [-u] [-p] [-e] [-i IF_EXEC] [-j MAX_WORKERS]
+                 [-q] [-s] [--print] [--print0]
                  [exec_cmd ...]
 
 Find Git repositories and execute commands against them in parallel.
 
 positional arguments:
-  exec_cmd              The command to execute. You can use -- to pass
-                        options.
+  exec_cmd              The command to execute. You can use -- to pass options.
 
 options:
   -h, --help            show this help message and exit
   -C, --directory DIRECTORY
-                        Root directory to search (repeatable, defaults to the
-                        current directory)
+                        Root directory to search (repeatable, defaults to the current directory)
   --exclude-dir EXCLUDE_DIR
-                        Exclude a specific directory and all of its
-                        subdirectories
+                        Exclude a specific directory and all of its subdirectories
+  -u, --unrestricted    Ignore all restrictions: do not honor --exclude-dir entries or .git-rexec-ignore marker
+                        files
   -p, --parallel        Execute the command in parallel using threads
   -e, --exit-on-error   Stop on the first command failure
   -i, --if-exec IF_EXEC
-                        Execute commands only if this check returns exit code
-                        0.
+                        Execute commands only if this check returns exit code 0.
   -j, --jobs MAX_WORKERS
                         Maximum number of processors/workers to use
-  -q, --quiet           Quiet mode. Suppresses the informational log prefixes
-                        ([EXEC] and [EXEC-P]) that precede execution output.
+  -q, --quiet           Quiet mode. Suppresses the informational log prefixes ([EXEC] and [EXEC-P]) that precede
+                        execution output.
   -s, --include-sub-repos
-                        Include sub-repositories (e.g., Git worktrees and
-                        submodules)
+                        Include sub-repositories (e.g., Git worktrees and submodules)
   --print               Print the paths (only when no command is provided)
-  --print0              Separate the paths with a null character (only when no
-                        command is provided)
+  --print0              Separate the paths with a null character (only when no command is provided)
 ```
 
 For example, `git-rexec -e -- make test` stops at the first failing repository and exits with status 1. With `-p -e`, git-rexec cancels queued tasks and waits for running commands to finish. A nonzero `--if-exec` check simply skips that repository in either mode.
@@ -166,10 +168,12 @@ For example, `git-rexec -e -- make test` stops at the first failing repository a
 
 The `git-rexec` utility skips directory trees during repository discovery through:
 
-- **Explicit Exclusions:** Passing paths via the `--exclude` command line option bypasses traversal for those target directories and their contents.
+- **Explicit Exclusions:** Passing paths via the `--exclude-dir` command line option bypasses traversal for those target directories and their contents.
 - **Marker Files:** File system tree scanning stops immediately when a `.git-rexec-ignore` file is found inside a directory, skipping all nested subdirectories.
 
-This behavior allows developers to filter out specific folder hierarchies, such as vendor trees, archives, or external dependencies, either automatically via marker files or explicitly through command line arguments.
+This behavior allows filtering out specific folder hierarchies, such as vendor trees, archives, or external dependencies, either automatically via marker files or explicitly through command line arguments.
+
+Note: To bypass `--exclude-dir` and `.git-rexec-ignore` marker files and discover every repository under the search path, pass `-u` or `--unrestricted` to `git-rexec`.
 
 ### Why use git-rexec instead of find and xargs?
 
