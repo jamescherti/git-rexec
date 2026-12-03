@@ -1,4 +1,4 @@
-# git-rexec: Find Git Repositories and Execute Commands Against Them, either Sequentially or in Parallel
+# git-rexec: Run any command across all your Git repositories, in parallel
 ![Build Status](https://github.com/jamescherti/git-rexec/actions/workflows/ci.yml/badge.svg)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![PyPI Version](https://img.shields.io/pypi/v/git-rexec.svg)](https://pypi.org/project/git-rexec/)
