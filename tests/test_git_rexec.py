@@ -731,6 +731,8 @@ def test_parse_args_valid(monkeypatch: pytest.MonkeyPatch) -> None:
             "projects",
             "--exclude-dir",
             "vendor",
+            "--exclude",
+            "*/vendor",
             "-p",
             "-i",
             "git status",
@@ -747,6 +749,7 @@ def test_parse_args_valid(monkeypatch: pytest.MonkeyPatch) -> None:
     args = git_rexec.cli.parse_args()
     assert args.directories == [Path("/tmp"), Path("projects")]
     assert args.exclude_dir == ["vendor"]
+    assert args.exclude == ["*/vendor"]
     assert args.parallel is True
     assert args.if_exec == "git status"
     assert args.max_workers == 4
@@ -781,6 +784,41 @@ def test_parse_args_invalid_jobs_type(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(SystemExit) as exc_info:
         git_rexec.cli.parse_args()
     assert exc_info.value.code == 2
+
+
+def test_parse_args_short_option_aliases(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Resolve -E to --exclude (glob) and -x to --exit-on-error."""
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["git-rexec", "-E", "/home/git-repo*", "-x", "--print"],
+    )
+    args = git_rexec.cli.parse_args()
+    assert args.exclude == ["/home/git-repo*"]
+    assert args.exclude_dir == []
+    assert args.exit_on_error is True
+
+
+def test_parse_args_exclude_dir_and_exit_on_error_defaults(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Keep the exclusion list empty and error handling off by default."""
+    monkeypatch.setattr(sys, "argv", ["git-rexec", "--print"])
+    args = git_rexec.cli.parse_args()
+    assert args.exclude_dir == []
+    assert args.exclude == []
+    assert args.exit_on_error is False
+
+
+def test_matches_exclude_glob() -> None:
+    """Match repository paths against glob patterns, including ancestors."""
+    patterns = ["/home/git-repo*"]
+    assert git_rexec.cli._matches_exclude_glob(Path("/home/git-repo-a"), patterns)
+    nested = Path("/home/git-repo-a/nested")
+    assert git_rexec.cli._matches_exclude_glob(nested, patterns)
+    assert not git_rexec.cli._matches_exclude_glob(Path("/home/other-repo"), patterns)
+    assert git_rexec.cli._matches_exclude_glob(Path("/srv/git-repo-a"), ["git-repo*"])
+    assert not git_rexec.cli._matches_exclude_glob(Path("/srv/repo"), [])
 
 
 def test_print_error_summary(
@@ -820,6 +858,7 @@ def _make_args(**overrides: object) -> argparse.Namespace:
         "directories": None,
         "exclude_dir": [],
         "unrestricted": False,
+        "exclude": [],
         "parallel": False,
         "exit_on_error": False,
         "if_exec": None,
@@ -843,6 +882,31 @@ def test_main_nothing_to_do(
         git_rexec.cli.command_line_interface()
     assert exc_info.value.code == 2
     assert "Nothing to do." in capsys.readouterr().err
+
+
+def test_main_exclude_glob(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Skip repositories whose path or an ancestor matches a glob pattern."""
+    repos = {
+        tmp_path / "git-repo-a",
+        tmp_path / "git-repo-b" / "nested",
+        tmp_path / "other-repo",
+    }
+    for repo in repos:
+        repo.mkdir(parents=True)
+    monkeypatch.setattr(git_rexec.cli, "discover_repos", lambda *_args: repos)
+    argv = ["git-rexec", "-E", str(tmp_path / "git-repo*"), "--print"]
+    monkeypatch.setattr(sys, "argv", argv)
+    with pytest.raises(SystemExit) as exc_info:
+        git_rexec.cli.command_line_interface()
+    assert exc_info.value.code == 0
+    out = capsys.readouterr().out
+    assert str(tmp_path / "other-repo") in out
+    assert "git-repo-a" not in out
+    assert "git-repo-b" not in out
 
 
 @pytest.mark.parametrize("explicit_roots", [True, False], ids=["repeated-C", "cwd"])
@@ -1037,7 +1101,7 @@ def test_main_worker_failure(
     ("print_flag", "print0_flag", "expected_end"),
     [(True, False, "\n"), (False, True, "\0")],
 )
-def test_main_print_modes(  # noqa: PLR0913, PLR0917
+def test_main_print_modes(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -1350,7 +1414,7 @@ def test_discover_repos_skips_marked_source(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("parallel", [False, True])
-@pytest.mark.parametrize("option", [None, "-e", "--exit-on-error"])
+@pytest.mark.parametrize("option", [None, "-x", "--exit-on-error"])
 def test_exit_on_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, parallel: bool, option: str | None
 ) -> None:
@@ -1385,7 +1449,7 @@ def test_exit_on_error_filter(
     predicate = "from pathlib import Path; raise SystemExit(Path.cwd().name == 'skip')"
     check = shlex.join([sys.executable, "-c", predicate])
     script = "from pathlib import Path; Path('ran').touch()"
-    argv = ["git-rexec", "-e", *flags, "-i", check, "--", sys.executable, "-c", script]
+    argv = ["git-rexec", "-x", *flags, "-i", check, "--", sys.executable, "-c", script]
     monkeypatch.setattr(sys, "argv", argv)
 
     with pytest.raises(SystemExit) as status:
@@ -1430,7 +1494,7 @@ else:
             "from git_rexec import command_line_interface; command_line_interface()",
             "-C",
             str(tmp_path),
-            "-pe",
+            "-px",
             "-j",
             "2",
             "--",

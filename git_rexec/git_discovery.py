@@ -259,7 +259,7 @@ def format_parallel_output(
     return header + indented_body
 
 
-def discover_repos(  # noqa: PLR0913, PLR0917
+def discover_repos(
     git_backend: GitBackend,
     directories: Iterable[Path],
     max_workers: int,

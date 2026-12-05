@@ -95,6 +95,13 @@ def parse_args() -> argparse.Namespace:
     )
 
     parser.add_argument(
+        "-E",
+        "--exclude",
+        action="append",
+        default=[],
+        help="Exclude repositories whose path matches the glob pattern (repeatable)",
+    )
+    parser.add_argument(
         "-p",
         "--parallel",
         action="store_true",
@@ -102,7 +109,7 @@ def parse_args() -> argparse.Namespace:
         default=False,
     )
     parser.add_argument(
-        "-e",
+        "-x",
         "--exit-on-error",
         action="store_true",
         help="Stop on the first command failure",
@@ -168,6 +175,26 @@ def parse_args() -> argparse.Namespace:
         parser.error("--jobs must be at least 1")
 
     return args
+
+
+def _matches_exclude_glob(path: Path, patterns: list[str]) -> bool:
+    """Return whether a repository path matches any exclude glob pattern.
+
+    Matching uses 'pathlib.Path.match', so patterns may be absolute
+    (e.g. '/home/git-repo*') or relative (e.g. 'git-repo*'), where
+    '*' matches within a single path segment. The path and every
+    ancestor directory are tested, so a prefix pattern also excludes
+    repositories nested below a matching directory.
+
+    :param path: Repository path to test.
+    :param patterns: Glob patterns from the '-E'/'--exclude' option.
+    :return: True when any pattern matches the path or one of its parents.
+    """
+    return any(
+        candidate.match(pattern)
+        for pattern in patterns
+        for candidate in (path, *path.parents)
+    )
 
 
 def print_error_summary(errors: list[tuple[Path, CommandResult]]) -> int:
@@ -247,6 +274,12 @@ def _run() -> None:
     except (OSError, subprocess.CalledProcessError) as err:
         print(f"Error discovering repositories: {err}", file=sys.stderr)
         sys.exit(1)
+
+    # Exclude repositories matching glob patterns (e.g. /home/git-repo*)
+    if args.exclude:
+        repos = {
+            repo for repo in repos if not _matches_exclude_glob(repo, args.exclude)
+        }
 
     # setup background command list if needed
     exec_parallel_cmd: list[str] | None = (
