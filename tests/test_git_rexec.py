@@ -799,6 +799,16 @@ def test_parse_args_short_option_aliases(monkeypatch: pytest.MonkeyPatch) -> Non
     assert args.exit_on_error is True
 
 
+def test_parse_args_full_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    """-f/--full-path switches exclude matching to the full path; default off."""
+    monkeypatch.setattr(sys, "argv", ["git-rexec", "-E", "git-repo*", "-f", "--print"])
+    args = git_rexec.cli.parse_args()
+    assert args.full_path is True
+
+    monkeypatch.setattr(sys, "argv", ["git-rexec", "-E", "git-repo*", "--print"])
+    assert git_rexec.cli.parse_args().full_path is False
+
+
 def test_parse_args_exclude_dir_and_exit_on_error_defaults(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -811,14 +821,43 @@ def test_parse_args_exclude_dir_and_exit_on_error_defaults(
 
 
 def test_matches_exclude_glob() -> None:
-    """Match repository paths against glob patterns, including ancestors."""
-    patterns = ["/home/git-repo*"]
-    assert git_rexec.cli._matches_exclude_glob(Path("/home/git-repo-a"), patterns)
-    nested = Path("/home/git-repo-a/nested")
-    assert git_rexec.cli._matches_exclude_glob(nested, patterns)
-    assert not git_rexec.cli._matches_exclude_glob(Path("/home/other-repo"), patterns)
-    assert git_rexec.cli._matches_exclude_glob(Path("/srv/git-repo-a"), ["git-repo*"])
+    """Match the repository directory name against glob patterns by default."""
+    # Default: only the directory basename is considered
+    assert git_rexec.cli._matches_exclude_glob(Path("/home/git-repo-a"), ["git-repo*"])
+    assert not git_rexec.cli._matches_exclude_glob(
+        Path("/home/other-repo"), ["git-repo*"]
+    )
+    # A pattern containing a path separator cannot match a bare basename
+    assert not git_rexec.cli._matches_exclude_glob(
+        Path("/home/git-repo-a"), ["/home/git-repo*"]
+    )
+    # Ancestors are not matched, only the final component
+    assert not git_rexec.cli._matches_exclude_glob(
+        Path("/home/git-repo-a/nested"), ["git-repo*"]
+    )
+    assert git_rexec.cli._matches_exclude_glob(
+        Path("/home/git-repo-a/nested"), ["nested"]
+    )
     assert not git_rexec.cli._matches_exclude_glob(Path("/srv/repo"), [])
+
+
+def test_matches_exclude_glob_full_path() -> None:
+    """Match the full path and its ancestors when full_path is set."""
+    patterns = ["/home/git-repo*"]
+    assert git_rexec.cli._matches_exclude_glob(
+        Path("/home/git-repo-a"), patterns, full_path=True
+    )
+    # A prefix pattern also excludes repositories nested below a match
+    assert git_rexec.cli._matches_exclude_glob(
+        Path("/home/git-repo-a/nested"), patterns, full_path=True
+    )
+    assert not git_rexec.cli._matches_exclude_glob(
+        Path("/home/other-repo"), patterns, full_path=True
+    )
+    # A relative pattern still matches the trailing component
+    assert git_rexec.cli._matches_exclude_glob(
+        Path("/srv/git-repo-a"), ["git-repo*"], full_path=True
+    )
 
 
 def test_print_error_summary(
@@ -859,6 +898,7 @@ def _make_args(**overrides: object) -> argparse.Namespace:
         "exclude_dir": [],
         "unrestricted": False,
         "exclude": [],
+        "full_path": False,
         "parallel": False,
         "exit_on_error": False,
         "if_exec": None,
@@ -889,7 +929,7 @@ def test_main_exclude_glob(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Skip repositories whose path or an ancestor matches a glob pattern."""
+    """Skip repositories whose directory name matches a glob pattern."""
     repos = {
         tmp_path / "git-repo-a",
         tmp_path / "git-repo-b" / "nested",
@@ -898,7 +938,35 @@ def test_main_exclude_glob(
     for repo in repos:
         repo.mkdir(parents=True)
     monkeypatch.setattr(git_rexec.cli, "discover_repos", lambda *_args: repos)
-    argv = ["git-rexec", "-E", str(tmp_path / "git-repo*"), "--print"]
+    # Default: the pattern is matched against the directory name only
+    argv = ["git-rexec", "-E", "git-repo*", "--print"]
+    monkeypatch.setattr(sys, "argv", argv)
+    with pytest.raises(SystemExit) as exc_info:
+        git_rexec.cli.command_line_interface()
+    assert exc_info.value.code == 0
+    out = capsys.readouterr().out
+    # Only the repo whose directory name matches is excluded
+    assert str(tmp_path / "other-repo") in out
+    assert str(tmp_path / "git-repo-b" / "nested") in out
+    assert "git-repo-a" not in out
+
+
+def test_main_exclude_glob_full_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Skip repositories whose full path or an ancestor matches a glob."""
+    repos = {
+        tmp_path / "git-repo-a",
+        tmp_path / "git-repo-b" / "nested",
+        tmp_path / "other-repo",
+    }
+    for repo in repos:
+        repo.mkdir(parents=True)
+    monkeypatch.setattr(git_rexec.cli, "discover_repos", lambda *_args: repos)
+    # --full-path: the pattern is matched against the full path and ancestors
+    argv = ["git-rexec", "-E", str(tmp_path / "git-repo*"), "-f", "--print"]
     monkeypatch.setattr(sys, "argv", argv)
     with pytest.raises(SystemExit) as exc_info:
         git_rexec.cli.command_line_interface()

@@ -48,9 +48,14 @@ Example 7: Ignore all discovery restrictions (`--exclude-dir` entries and `.git-
 git-rexec -u --print
 ```
 
-Example 8: Exclude repositories matching a glob pattern using the `-E`/`--exclude` flag. The pattern `/home/git-repo*` excludes every repository located at or under a path starting with `/home/git-repo`, such as `/home/git-repo-a` or a nested repository inside `/home/git-repo-b`:
+Example 8: Exclude repositories matching a glob pattern using the `-E`/`--exclude` flag. By default the pattern is matched against the repository's directory name, so `git-repo*` excludes every repository whose directory is named `git-repo*`, regardless of where it lives:
 ```bash
-git-rexec -E /home/git-repo* --parallel -- git status -s
+git-rexec -E 'git-repo*' --parallel -- git status -s
+```
+
+Example 9: Match the exclude pattern against the full repository path instead of the directory name using the `-f`/`--full-path` flag. The pattern `/home/git-repo*` excludes every repository located at or under a path starting with `/home/git-repo`, such as `/home/git-repo-a` or a nested repository inside `/home/git-repo-b`:
+```bash
+git-rexec -E '/home/git-repo*' --full-path --parallel -- git status -s
 ```
 
 If this helps your workflow, please support the project by **{U+2B50} starring git-rexec on GitHub** and sharing it on your website, blog, Mastodon, Reddit, X, LinkedIn, or other social media platforms to help more Git users discover its benefits.
@@ -58,17 +63,21 @@ If this helps your workflow, please support the project by **{U+2B50} starring g
 ## Features
 
 - Recursively discover Git repositories starting from a specified root directory.
-- Optional flag to include sub-repositories (e.g., Git worktrees and submodules) in the execution target list.
-- Execute shell commands across multiple repositories in parallel using worker threads.
+- Execute commands directly from each repository root without shell wrappers or explicit directory changes.
+- Execute commands sequentially or in parallel using worker threads (`-p` or `--parallel`), with configurable concurrency using `-j` or `--jobs`.
+- Display command output with repository context and indentation, with optional color support.
+- Optionally include sub-repositories (e.g., Git worktrees and submodules) in the execution target list.
 - Filter target repositories based on the exit code of a conditional check (`--if-exec`).
 - Exclude specific directories from the search path.
+- Skip directory exploration and repository discovery when a `.git-rexec-ignore` file is present in a directory.
+- Exclude repositories by glob pattern (`-E`/`--exclude`), matched against the directory name by default or the full path with `-f`/`--full-path`.
 - Optionally ignore all discovery restrictions (`--exclude-dir` entries and `.git-rexec-ignore` marker files) with `-u` or `--unrestricted`.
-- Exclude repositories by glob pattern (`-E`/`--exclude`).
-- Export discovered repository paths for integration with other shell tools (using `--print` or `--print0`).
-- Optional `pygit2` dependency speeds up discovery across large directory trees by using libgit2 bindings instead of spawning `git` subprocesses.
-- Optional `colorama` dependency provides color coded terminal output for better visibility and easier parsing of parallel execution results.
+- Export discovered repository paths for integration with shell tools using `--print` or `--print0`. Null-terminated output is safe for paths containing special characters.
+- Stop execution when a command fails (`-x` or `--exit-on-error`), cancelling queued tasks and waiting for running commands to finish.
+- Handle nested Git repositories, including repositories inside umbrella repositories.
+- Optional `pygit2` dependency speeds up repository discovery and Git operations by using libgit2 bindings instead of spawning `git` subprocesses.
+- Optional `colorama` dependency provides color-coded terminal output for better visibility and easier parsing of parallel execution results.
 - Optional `setproctitle` dependency sets the process title to `git-rexec` for easier tracking in process monitoring tools.
-- Skip directory exploration and repository discovery when a .git-rexec-ignore file is present in a directory.
 
 ## Installation
 
@@ -78,7 +87,7 @@ Here is how to install `git-rexec` using [pip](https://pypi.org/project/pip/):
 pip install --user git-rexec
 ```
 
-The pip command above will install the `pathaction` executable in the directory `~/.local/bin/`.
+The pip command above will install the `git-rexec` executable in the directory `~/.local/bin/`.
 
 ## Optional Dependencies
 
@@ -146,8 +155,7 @@ For example, `git-rexec -x -- make test` stops at the first failing repository a
 The `git-rexec` utility skips directory trees during repository discovery through:
 
 - **Explicit Exclusions:** Passing paths via the `--exclude-dir` command line option bypasses traversal for those target directories and their contents.
-- **Explicit Exclusions:** Passing paths via the `--exclude` command line option bypasses traversal for those target directories and their contents.
-- **Glob Exclusions:** Passing patterns via the `-E`/`--exclude` command line option skips any repository whose path (or an ancestor directory) matches the glob, for example `/home/git-repo*` excludes every repository at or under a path starting with `/home/git-repo`.
+- **Glob Exclusions:** Passing patterns via the `-E`/`--exclude` command line option skips any repository whose directory name matches the glob, for example `git-repo*` excludes every repository whose directory is named `git-repo*`. Add `-f`/`--full-path` to match the full path (or an ancestor directory) instead, so `/home/git-repo*` excludes every repository at or under a path starting with `/home/git-repo`.
 - **Marker Files:** File system tree scanning stops immediately when a `.git-rexec-ignore` file is found inside a directory, skipping all nested subdirectories.
 
 This behavior allows filtering out specific folder hierarchies, such as vendor trees, archives, or external dependencies, either automatically via marker files or explicitly through command line arguments.

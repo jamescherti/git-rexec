@@ -99,7 +99,21 @@ def parse_args() -> argparse.Namespace:
         "--exclude",
         action="append",
         default=[],
-        help="Exclude repositories whose path matches the glob pattern (repeatable)",
+        help=(
+            "Exclude repositories whose directory name matches the glob "
+            "pattern (repeatable). With --full-path, match the full path "
+            "instead."
+        ),
+    )
+    parser.add_argument(
+        "-f",
+        "--full-path",
+        action="store_true",
+        help=(
+            "Match --exclude glob patterns against the full repository path "
+            "instead of the directory name"
+        ),
+        default=False,
     )
     parser.add_argument(
         "-p",
@@ -177,23 +191,32 @@ def parse_args() -> argparse.Namespace:
     return args
 
 
-def _matches_exclude_glob(path: Path, patterns: list[str]) -> bool:
+def _matches_exclude_glob(
+    path: Path, patterns: list[str], full_path: bool = False
+) -> bool:
     """Return whether a repository path matches any exclude glob pattern.
+
+    By default the pattern is matched against the repository directory's
+    basename, mirroring fd's default behavior. When full_path is True, the
+    pattern is matched against the full path and every ancestor directory,
+    mirroring fd's --full-path behavior, so a prefix pattern also excludes
+    repositories nested below a matching directory.
 
     Matching uses 'pathlib.Path.match', so patterns may be absolute
     (e.g. '/home/git-repo*') or relative (e.g. 'git-repo*'), where
-    '*' matches within a single path segment. The path and every
-    ancestor directory are tested, so a prefix pattern also excludes
-    repositories nested below a matching directory.
+    '*' matches within a single path segment.
 
     :param path: Repository path to test.
     :param patterns: Glob patterns from the '-E'/'--exclude' option.
-    :return: True when any pattern matches the path or one of its parents.
+    :param full_path: When True, match the full path and ancestors;
+        otherwise match the directory name only.
+    :return: True when any pattern matches the relevant part of the path.
     """
+    candidates: tuple[Path, ...] = (
+        (path, *path.parents) if full_path else (Path(path.name),)
+    )
     return any(
-        candidate.match(pattern)
-        for pattern in patterns
-        for candidate in (path, *path.parents)
+        candidate.match(pattern) for pattern in patterns for candidate in candidates
     )
 
 
@@ -275,10 +298,12 @@ def _run() -> None:
         print(f"Error discovering repositories: {err}", file=sys.stderr)
         sys.exit(1)
 
-    # Exclude repositories matching glob patterns (e.g. /home/git-repo*)
+    # Exclude repositories matching glob patterns (e.g. git-repo*)
     if args.exclude:
         repos = {
-            repo for repo in repos if not _matches_exclude_glob(repo, args.exclude)
+            repo
+            for repo in repos
+            if not _matches_exclude_glob(repo, args.exclude, args.full_path)
         }
 
     # setup background command list if needed
