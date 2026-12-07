@@ -68,7 +68,7 @@ If this helps your workflow, please support the project by **{U+2B50} starring g
 - Display command output with repository context and indentation, with optional color support.
 - Optionally include sub-repositories (e.g., Git worktrees and submodules) in the execution target list.
 - Filter target repositories based on the exit code of a conditional check (`--if-exec`).
-- Exclude specific directories from the search path.
+- Exclude specific directories from the search path (`-e`/`--exclude-dir`).
 - Skip directory exploration and repository discovery when a `.git-rexec-ignore` file is present in a directory.
 - Exclude repositories by glob pattern (`-E`/`--exclude`), matched against the directory name by default or the full path with `-f`/`--full-path`.
 - Optionally ignore all discovery restrictions (`--exclude-dir` entries and `.git-rexec-ignore` marker files) with `-u` or `--unrestricted`.
@@ -154,7 +154,7 @@ For example, `git-rexec -x -- make test` stops at the first failing repository a
 
 The `git-rexec` utility skips directory trees during repository discovery through:
 
-- **Explicit Exclusions:** Passing paths via the `--exclude-dir` command line option bypasses traversal for those target directories and their contents.
+- **Explicit Exclusions:** Passing paths via the `-e`/`--exclude-dir` command line option bypasses traversal for those target directories and their contents.
 - **Glob Exclusions:** Passing patterns via the `-E`/`--exclude` command line option skips any repository whose directory name matches the glob, for example `git-repo*` excludes every repository whose directory is named `git-repo*`. Add `-f`/`--full-path` to match the full path (or an ancestor directory) instead, so `/home/git-repo*` excludes every repository at or under a path starting with `/home/git-repo`.
 - **Marker Files:** File system tree scanning stops immediately when a `.git-rexec-ignore` file is found inside a directory, skipping all nested subdirectories.
 

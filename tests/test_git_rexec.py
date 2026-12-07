@@ -799,6 +799,18 @@ def test_parse_args_short_option_aliases(monkeypatch: pytest.MonkeyPatch) -> Non
     assert args.exit_on_error is True
 
 
+def test_parse_args_exclude_dir_short(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Resolve -e to --exclude-dir, repeatable like the long form."""
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["git-rexec", "-e", "vendor", "-e", "archive", "--print"],
+    )
+    args = git_rexec.cli.parse_args()
+    assert args.exclude_dir == ["vendor", "archive"]
+    assert args.exclude == []
+
+
 def test_parse_args_full_path(monkeypatch: pytest.MonkeyPatch) -> None:
     """-f/--full-path switches exclude matching to the full path; default off."""
     monkeypatch.setattr(sys, "argv", ["git-rexec", "-E", "git-repo*", "-f", "--print"])
