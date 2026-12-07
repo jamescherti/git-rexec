@@ -77,6 +77,7 @@ def parse_args() -> argparse.Namespace:
         help="Root directory to search (repeatable, defaults to the current directory)",
     )
     parser.add_argument(
+        "-e",
         "--exclude-dir",
         action="append",
         default=[],
