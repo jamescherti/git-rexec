@@ -26,6 +26,8 @@ color attributes containing empty strings to preserve compatibility without requ
 colorama as a dependency.
 """
 
+__all__ = ["HAS_COLORAMA", "Fore", "colorama_init"]
+
 try:
     from colorama import Fore
     from colorama import init as colorama_init

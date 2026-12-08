@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import builtins
 import importlib.util
+import os
 import shlex
 import subprocess
 import sys
@@ -1018,9 +1019,9 @@ def test_main_shared_scan(
             wraps=git_rexec.git_discovery.discover_repos,
         ) as discover,
         patch.object(
-            git_rexec.git_discovery.os,
+            os,
             "scandir",
-            wraps=git_rexec.git_discovery.os.scandir,
+            wraps=os.scandir,
         ) as scan,
         pytest.raises(SystemExit) as status,
     ):
@@ -1364,7 +1365,7 @@ def test_git_find_repo_marker_precedes_repository_detection(
     else:
         (repo / ".git").mkdir()
     (repo / ".git-rexec-ignore").touch()
-    original_scandir = git_rexec.git_discovery.os.scandir
+    original_scandir = os.scandir
 
     def ordered_scandir(path: Path) -> Any:
         """Supply a controlled entry order for the marked repository.
@@ -1386,7 +1387,7 @@ def test_git_find_repo_marker_precedes_repository_detection(
         return context
 
     with patch.object(
-        git_rexec.git_discovery.os, "scandir", side_effect=ordered_scandir
+        os, "scandir", side_effect=ordered_scandir
     ):
         assert git_rexec.git_discovery.git_find_repo({tmp_path}) == (set(), set())
 

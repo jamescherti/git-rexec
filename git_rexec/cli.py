@@ -251,7 +251,7 @@ def print_error_summary(errors: list[tuple[Path, CommandResult]]) -> int:
 def _run() -> None:
     """Execute the main command-line interface."""
     if HAS_SETPROCTITLE:
-        setproctitle(Path(sys.argv[0]).name)  # type: ignore
+        setproctitle(Path(sys.argv[0]).name)
 
     if HAS_COLORAMA:
         colorama_init()
