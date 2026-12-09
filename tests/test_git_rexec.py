@@ -1386,9 +1386,7 @@ def test_git_find_repo_marker_precedes_repository_detection(
         context.__exit__.return_value = False
         return context
 
-    with patch.object(
-        os, "scandir", side_effect=ordered_scandir
-    ):
+    with patch.object(os, "scandir", side_effect=ordered_scandir):
         assert git_rexec.git_discovery.git_find_repo({tmp_path}) == (set(), set())
 
 
