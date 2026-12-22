@@ -30,15 +30,19 @@ from __future__ import annotations
 
 import os
 import textwrap
-from collections.abc import Iterable
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .colors import Fore
-from .command_execution import (
-    CommandResult,
-)
-from .git_backend import GitBackend
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from .command_execution import (
+        CommandResult,
+    )
+    from .git_backend import GitBackend
 
 GIT_REXEC_IGNORE_FILE: str = ".git-rexec-ignore"
 

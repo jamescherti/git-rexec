@@ -204,8 +204,8 @@ class GitBackend:
                     [
                         sys.executable,
                         "-c",
-                        "import os, sys; sys.stdout.buffer.write("
-                        "os.getcwdb() + b'\\0')",
+                        ("import os, sys; sys.stdout.buffer.write("
+                        "os.getcwdb() + b'\\0')"),
                     ]
                 ),
             ],

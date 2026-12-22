@@ -57,7 +57,8 @@ def test_optional_imports_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
     spec = importlib.util.spec_from_file_location(
         "git_rexec_no_deps", git_rexec.__file__
     )
-    assert spec is not None and spec.loader is not None
+    assert spec is not None
+    assert spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
 
     with patch.dict(sys.modules, {spec.name: mod}):
@@ -117,7 +118,6 @@ def test_git_toplevel_failure(tmp_path: Path, exc: Exception) -> None:
 class DummyGitError(Exception):
     """Dummy Git error."""
 
-    pass
 
 
 @pytest.fixture
