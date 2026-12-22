@@ -91,6 +91,7 @@ def is_ignored_directory(directory: Path) -> bool:
 def git_find_repo(
     resolved_roots: Iterable[Path],
     resolved_exclude_paths: set[Path] | list[Path] | None = None,
+    *,
     unrestricted: bool = False,
 ) -> tuple[set[Path], set[Path]]:
     """Recursively find all Git repositories under the supplied roots.
@@ -187,6 +188,7 @@ def get_sub_repos(
     git_backend: GitBackend,
     resolved_repo_path: Path,
     resolved_exclude_paths: set[Path] | list[Path] | None = None,
+    *,
     unrestricted: bool = False,
 ) -> set[Path]:
     """Extract worktrees and submodules from a Git repository or worktree.
@@ -237,7 +239,7 @@ def get_sub_repos(
 
 
 def format_parallel_output(
-    repo_path: Path, result: CommandResult, quiet: bool = False
+    repo_path: Path, result: CommandResult, *, quiet: bool = False
 ) -> str:
     """Format the output of a parallel command for display.
 
@@ -268,6 +270,7 @@ def discover_repos(
     directories: Iterable[Path],
     max_workers: int,
     exclude_dirs: list[str],
+    *,
     include_sub_repos: bool,
     unrestricted: bool = False,
 ) -> set[Path]:
@@ -297,7 +300,7 @@ def discover_repos(
 
     # Find repositories and worktrees
     git_repos, git_worktrees = git_find_repo(
-        resolved_scan_roots, resolved_ex_dirs, unrestricted
+        resolved_scan_roots, resolved_ex_dirs, unrestricted=unrestricted
     )
 
     # Extract and append sub-repositories concurrently if requested
@@ -318,7 +321,7 @@ def discover_repos(
                             git_backend,
                             repo,
                             resolved_ex_dirs,
-                            unrestricted,
+                            unrestricted=unrestricted,
                         )
                         for repo in candidates
                     ]

@@ -193,7 +193,7 @@ def parse_args() -> argparse.Namespace:
 
 
 def _matches_exclude_glob(
-    path: Path, patterns: list[str], full_path: bool = False
+    path: Path, patterns: list[str], *, full_path: bool = False
 ) -> bool:
     """Return whether a repository path matches any exclude glob pattern.
 
@@ -248,6 +248,219 @@ def print_error_summary(errors: list[tuple[Path, CommandResult]]) -> int:
     return final_errno
 
 
+def _validate_directories(directories: list[Path]) -> None:
+    """Exit with an error when a supplied directory does not exist.
+
+    :param directories: Directory paths to validate.
+    """
+    for directory in directories:
+        if not directory.is_dir():
+            print(f"Error: Directory not found: '{directory}'", file=sys.stderr)
+            sys.exit(1)
+
+
+def _parse_if_exec(if_exec: str | None) -> list[str] | None:
+    """Split the raw --if-exec value into a command list.
+
+    Exits with an error on invalid quoting or an empty command.
+
+    :param if_exec: Raw --if-exec string, or None when not supplied.
+    :return: The command list, or None when --if-exec was not supplied.
+    """
+    if not if_exec:
+        return None
+
+    try:
+        if_exec_cmd = shlex.split(if_exec)
+    except ValueError as err:
+        print(f"Error parsing --if-exec: {err}", file=sys.stderr)
+        sys.exit(2)
+
+    if not if_exec_cmd:
+        print("Error: --if-exec command cannot be empty", file=sys.stderr)
+        sys.exit(2)
+
+    return if_exec_cmd
+
+
+def _collect_repos(
+    args: argparse.Namespace,
+    directories: list[Path],
+    git_backend: GitBackend,
+) -> set[Path]:
+    """Discover repositories and apply '--exclude' glob filtering.
+
+    Exits with an error when discovery fails or a repository cannot be
+    scanned.
+
+    :param args: Parsed command-line arguments.
+    :param directories: Directories to scan.
+    :param git_backend: GitBackend instance for plumbing operations.
+    :return: The set of discovered repository paths.
+    """
+    try:
+        repos: set[Path] = discover_repos(
+            git_backend,
+            directories,
+            args.max_workers,
+            args.exclude_dir,
+            include_sub_repos=args.include_sub_repos,
+            unrestricted=args.unrestricted,
+        )
+    except (OSError, subprocess.CalledProcessError) as err:
+        print(f"Error discovering repositories: {err}", file=sys.stderr)
+        sys.exit(1)
+
+    # Exclude repositories matching glob patterns (e.g. git-repo*)
+    if args.exclude:
+        repos = {
+            repo
+            for repo in repos
+            if not _matches_exclude_glob(repo, args.exclude, full_path=args.full_path)
+        }
+
+    return repos
+
+
+def _run_parallel_stage(
+    args: argparse.Namespace,
+    repos: set[Path],
+    if_exec_cmd: list[str] | None,
+) -> list[RepoContext]:
+    """Run the parallel filter/execution stage over discovered repos.
+
+    Exits with an error when a worker reports a processing failure.
+
+    :param args: Parsed command-line arguments.
+    :param repos: Set of discovered repository paths.
+    :param if_exec_cmd: Command list for the conditional filter.
+    :return: The list of processed repository contexts.
+    """
+    # setup background command list if needed
+    exec_parallel_cmd: list[str] | None = (
+        args.exec_cmd if (args.parallel and args.exec_cmd) else None
+    )
+
+    # Parallel Processing (Filter + Background Exec)
+    if not exec_parallel_cmd and not if_exec_cmd:
+        return [RepoContext(path=repo) for repo in sorted(repos)]
+
+    try:
+        return execute_parallel_tasks(
+            repos,
+            exec_parallel_cmd,
+            if_exec_cmd,
+            args.max_workers,
+            exit_on_error=args.exit_on_error,
+        )
+    except RuntimeError as err:
+        print(err, file=sys.stderr)
+        sys.exit(1)
+
+
+def _foreground_command(args: argparse.Namespace) -> str:
+    """Build the display string for the sequential foreground command.
+
+    :param args: Parsed command-line arguments.
+    :return: The joined command string, or an empty string when there is no
+        foreground command or quiet mode is active.
+    """
+    if not args.exec_cmd or args.parallel or args.quiet:
+        return ""
+
+    return (
+        subprocess.list2cmdline(args.exec_cmd)
+        if os.name == "nt"
+        else shlex.join(args.exec_cmd)
+    )
+
+
+def _handle_parallel_result(
+    context: RepoContext,
+    *,
+    quiet: bool,
+    execution_errors: list[tuple[Path, CommandResult]],
+) -> None:
+    """Print a background execution result and record its failure.
+
+    :param context: Repository context that may carry a parallel result.
+    :param quiet: Suppress informational headers.
+    :param execution_errors: List collecting failed (path, result) pairs.
+    """
+    if not context.parallel_result:
+        return
+
+    output_display: str = format_parallel_output(
+        context.path, context.parallel_result, quiet=quiet
+    )
+    if output_display:
+        print(output_display, end="")
+
+    if context.parallel_result.returncode != 0:
+        execution_errors.append((context.path, context.parallel_result))
+
+
+def _execute_foreground(
+    args: argparse.Namespace,
+    repo_path: Path,
+    fg_cmd_str: str,
+    execution_errors: list[tuple[Path, CommandResult]],
+) -> None:
+    """Run the command sequentially for one repository, recording failures.
+
+    :param args: Parsed command-line arguments.
+    :param repo_path: Repository path to execute the command in.
+    :param fg_cmd_str: Command string for the informational header.
+    :param execution_errors: List collecting failed (path, result) pairs.
+    """
+    if not args.quiet:
+        print(
+            f"{Fore.YELLOW}[EXEC] {repo_path}: {fg_cmd_str}{Fore.RESET}",
+            flush=True,
+        )
+
+    try:
+        # Run interactively/sequentially (capture=False allows interaction)
+        # However, for consistency with error tracking, we might want to
+        # capture. Usually --exec implies seeing output immediately.
+        # subprocess.check_call lets stdout/stderr flow directly to the
+        # terminal, matching the previous logic.
+        if not command_exists(args.exec_cmd[0], cwd=repo_path):
+            execution_errors.append(
+                (
+                    repo_path,
+                    CommandResult(
+                        command=args.exec_cmd, returncode=EXIT_COMMAND_NOT_FOUND
+                    ),
+                )
+            )
+            return
+
+        subprocess.check_call(args.exec_cmd, cwd=repo_path)
+    except subprocess.CalledProcessError as err:
+        # Construct a dummy result for the error summary
+        execution_errors.append(
+            (
+                repo_path,
+                CommandResult(command=args.exec_cmd, returncode=err.returncode),
+            )
+        )
+    except FileNotFoundError:
+        execution_errors.append(
+            (
+                repo_path,
+                CommandResult(command=args.exec_cmd, returncode=EXIT_COMMAND_NOT_FOUND),
+            )
+        )
+    except OSError:
+        execution_errors.append(
+            (
+                repo_path,
+                CommandResult(command=args.exec_cmd, returncode=EXIT_CANNOT_EXECUTE),
+            )
+        )
+
+
 def _run() -> None:
     """Execute the main command-line interface."""
     if HAS_SETPROCTITLE:
@@ -267,127 +480,33 @@ def _run() -> None:
         sys.exit(2)
 
     directories: list[Path] = args.directories or [Path.cwd()]
-    for directory in directories:
-        if not directory.is_dir():
-            print(f"Error: Directory not found: '{directory}'", file=sys.stderr)
-            sys.exit(1)
+    _validate_directories(directories)
 
-    if_exec_cmd: list[str] | None = None
-    if args.if_exec:
-        try:
-            if_exec_cmd = shlex.split(args.if_exec)
-        except ValueError as err:
-            print(f"Error parsing --if-exec: {err}", file=sys.stderr)
-            sys.exit(2)
-        if not if_exec_cmd:
-            print("Error: --if-exec command cannot be empty", file=sys.stderr)
-            sys.exit(2)
+    if_exec_cmd: list[str] | None = _parse_if_exec(args.if_exec)
 
     git_backend = GitBackend(backend="git")
 
     # Discover Repositories
-    try:
-        repos: set[Path] = discover_repos(
-            git_backend,
-            directories,
-            args.max_workers,
-            args.exclude_dir,
-            args.include_sub_repos,
-            args.unrestricted,
-        )
-    except (OSError, subprocess.CalledProcessError) as err:
-        print(f"Error discovering repositories: {err}", file=sys.stderr)
-        sys.exit(1)
-
-    # Exclude repositories matching glob patterns (e.g. git-repo*)
-    if args.exclude:
-        repos = {
-            repo
-            for repo in repos
-            if not _matches_exclude_glob(repo, args.exclude, args.full_path)
-        }
-
-    # setup background command list if needed
-    exec_parallel_cmd: list[str] | None = (
-        args.exec_cmd if (args.parallel and args.exec_cmd) else None
-    )
+    repos: set[Path] = _collect_repos(args, directories, git_backend)
 
     # Parallel Processing (Filter + Background Exec)
-    if not exec_parallel_cmd and not if_exec_cmd:
-        processed_repos: list[RepoContext] = [
-            RepoContext(path=repo) for repo in sorted(repos)
-        ]
-    else:
-        try:
-            processed_repos = execute_parallel_tasks(
-                repos,
-                exec_parallel_cmd,
-                if_exec_cmd,
-                args.max_workers,
-                args.exit_on_error,
-            )
-        except RuntimeError as err:
-            print(err, file=sys.stderr)
-            sys.exit(1)
+    processed_repos: list[RepoContext] = _run_parallel_stage(args, repos, if_exec_cmd)
 
     execution_errors: list[tuple[Path, CommandResult]] = []
-    fg_cmd_str: str = ""
-    if args.exec_cmd and not args.parallel and not args.quiet:
-        fg_cmd_str = (
-            subprocess.list2cmdline(args.exec_cmd)
-            if os.name == "nt"
-            else shlex.join(args.exec_cmd)
-        )
+    fg_cmd_str: str = _foreground_command(args)
 
     # Main Loop: Display results and run sequential commands
     for context in processed_repos:
         repo_path: Path = context.path
 
         # Handle Background Execution Results
-        if context.parallel_result:
-            output_display: str = format_parallel_output(
-                repo_path, context.parallel_result, args.quiet
-            )
-            if output_display:
-                print(output_display, end="")
-
-            if context.parallel_result.returncode != 0:
-                execution_errors.append((repo_path, context.parallel_result))
+        _handle_parallel_result(
+            context, quiet=args.quiet, execution_errors=execution_errors
+        )
 
         # Handle Foreground Execution
         if args.exec_cmd and not args.parallel:
-            if not args.quiet:
-                print(
-                    f"{Fore.YELLOW}[EXEC] {repo_path}: {fg_cmd_str}{Fore.RESET}",
-                    flush=True,
-                )
-
-            # Run interactively/sequentially (capture=False allows interaction)
-            # However, for consistency with error tracking, we might want to
-            # capture. Usually --exec implies seeing output immediately.
-            try:
-                # We use subprocess.check_call to allow direct stdout/stderr
-                # flow unless we want to capture for error summary. To match
-                # previous logic, we let it flow to stdout.
-                if not command_exists(args.exec_cmd[0], cwd=repo_path):
-                    raise FileNotFoundError(args.exec_cmd[0])
-                subprocess.check_call(args.exec_cmd, cwd=repo_path)
-            except subprocess.CalledProcessError as err:
-                # Construct a dummy result for the error summary
-                failed_res: CommandResult = CommandResult(
-                    command=args.exec_cmd, returncode=err.returncode
-                )
-                execution_errors.append((repo_path, failed_res))
-            except FileNotFoundError:
-                failed_res = CommandResult(
-                    command=args.exec_cmd, returncode=EXIT_COMMAND_NOT_FOUND
-                )
-                execution_errors.append((repo_path, failed_res))
-            except OSError:
-                failed_res = CommandResult(
-                    command=args.exec_cmd, returncode=EXIT_CANNOT_EXECUTE
-                )
-                execution_errors.append((repo_path, failed_res))
+            _execute_foreground(args, repo_path, fg_cmd_str, execution_errors)
 
             if args.exit_on_error and execution_errors:
                 break

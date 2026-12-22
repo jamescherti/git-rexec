@@ -30,13 +30,18 @@ import os
 import shlex
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 import git_rexec
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from types import ModuleType
 
 # ---------------------------------------------------------------------------
 # Module-level Optional Dependency Fallbacks
@@ -45,9 +50,9 @@ import git_rexec
 
 def test_optional_imports_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
     """Test fallback behavior when colorama, setproctitle, and pygit2 are missing."""
-    orig_import = builtins.__import__
+    orig_import: Callable[..., ModuleType] = builtins.__import__
 
-    def fake_import(name: str, *args: Any, **kwargs: Any) -> Any:
+    def fake_import(name: str, *args: object, **kwargs: object) -> ModuleType:
         if name in ("colorama", "setproctitle", "pygit2"):
             raise ImportError(f"No module named {name}")
         return orig_import(name, *args, **kwargs)
@@ -119,7 +124,6 @@ class DummyGitError(Exception):
     """Dummy Git error."""
 
 
-
 @pytest.fixture
 def mock_pygit2(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     """Mock pygit2."""
@@ -133,7 +137,7 @@ def mock_pygit2(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
 def test_git_backend_pygit2_missing(monkeypatch: pytest.MonkeyPatch) -> None:
     """Raise ValueError if pygit2 is requested but not available."""
     monkeypatch.setattr(git_rexec.git_backend, "HAS_PYGIT2", False)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="pygit2 is not installed"):
         git_rexec.git_backend.GitBackend(backend="pygit2")
 
 
@@ -721,13 +725,14 @@ def test_execute_parallel_tasks_exception(tmp_path: Path, error: Exception) -> N
 
 def test_parse_args_valid(monkeypatch: pytest.MonkeyPatch) -> None:
     """Parse CLI flags accurately."""
+    temp_dir = tempfile.gettempdir()
     monkeypatch.setattr(
         sys,
         "argv",
         [
             "git-rexec",
             "-C",
-            "/tmp",
+            temp_dir,
             "--directory",
             "projects",
             "--exclude-dir",
@@ -748,7 +753,7 @@ def test_parse_args_valid(monkeypatch: pytest.MonkeyPatch) -> None:
         ],
     )
     args = git_rexec.cli.parse_args()
-    assert args.directories == [Path("/tmp"), Path("projects")]
+    assert args.directories == [Path(temp_dir), Path("projects")]
     assert args.exclude_dir == ["vendor"]
     assert args.exclude == ["*/vendor"]
     assert args.parallel is True
@@ -836,39 +841,43 @@ def test_parse_args_exclude_dir_and_exit_on_error_defaults(
 def test_matches_exclude_glob() -> None:
     """Match the repository directory name against glob patterns by default."""
     # Default: only the directory basename is considered
-    assert git_rexec.cli._matches_exclude_glob(Path("/home/git-repo-a"), ["git-repo*"])
-    assert not git_rexec.cli._matches_exclude_glob(
+    assert git_rexec.cli._matches_exclude_glob(  # noqa: SLF001
+        Path("/home/git-repo-a"), ["git-repo*"]
+    )
+    assert not git_rexec.cli._matches_exclude_glob(  # noqa: SLF001
         Path("/home/other-repo"), ["git-repo*"]
     )
     # A pattern containing a path separator cannot match a bare basename
-    assert not git_rexec.cli._matches_exclude_glob(
+    assert not git_rexec.cli._matches_exclude_glob(  # noqa: SLF001
         Path("/home/git-repo-a"), ["/home/git-repo*"]
     )
     # Ancestors are not matched, only the final component
-    assert not git_rexec.cli._matches_exclude_glob(
+    assert not git_rexec.cli._matches_exclude_glob(  # noqa: SLF001
         Path("/home/git-repo-a/nested"), ["git-repo*"]
     )
-    assert git_rexec.cli._matches_exclude_glob(
+    assert git_rexec.cli._matches_exclude_glob(  # noqa: SLF001
         Path("/home/git-repo-a/nested"), ["nested"]
     )
-    assert not git_rexec.cli._matches_exclude_glob(Path("/srv/repo"), [])
+    assert not git_rexec.cli._matches_exclude_glob(  # noqa: SLF001
+        Path("/srv/repo"), []
+    )
 
 
 def test_matches_exclude_glob_full_path() -> None:
     """Match the full path and its ancestors when full_path is set."""
     patterns = ["/home/git-repo*"]
-    assert git_rexec.cli._matches_exclude_glob(
+    assert git_rexec.cli._matches_exclude_glob(  # noqa: SLF001
         Path("/home/git-repo-a"), patterns, full_path=True
     )
     # A prefix pattern also excludes repositories nested below a match
-    assert git_rexec.cli._matches_exclude_glob(
+    assert git_rexec.cli._matches_exclude_glob(  # noqa: SLF001
         Path("/home/git-repo-a/nested"), patterns, full_path=True
     )
-    assert not git_rexec.cli._matches_exclude_glob(
+    assert not git_rexec.cli._matches_exclude_glob(  # noqa: SLF001
         Path("/home/other-repo"), patterns, full_path=True
     )
     # A relative pattern still matches the trailing component
-    assert git_rexec.cli._matches_exclude_glob(
+    assert git_rexec.cli._matches_exclude_glob(  # noqa: SLF001
         Path("/srv/git-repo-a"), ["git-repo*"], full_path=True
     )
 
@@ -950,7 +959,9 @@ def test_main_exclude_glob(
     }
     for repo in repos:
         repo.mkdir(parents=True)
-    monkeypatch.setattr(git_rexec.cli, "discover_repos", lambda *_args: repos)
+    monkeypatch.setattr(
+        git_rexec.cli, "discover_repos", lambda *_args, **_kwargs: repos
+    )
     # Default: the pattern is matched against the directory name only
     argv = ["git-rexec", "-E", "git-repo*", "--print"]
     monkeypatch.setattr(sys, "argv", argv)
@@ -977,7 +988,9 @@ def test_main_exclude_glob_full_path(
     }
     for repo in repos:
         repo.mkdir(parents=True)
-    monkeypatch.setattr(git_rexec.cli, "discover_repos", lambda *_args: repos)
+    monkeypatch.setattr(
+        git_rexec.cli, "discover_repos", lambda *_args, **_kwargs: repos
+    )
     # --full-path: the pattern is matched against the full path and ancestors
     argv = ["git-rexec", "-E", str(tmp_path / "git-repo*"), "-f", "--print"]
     monkeypatch.setattr(sys, "argv", argv)
@@ -995,6 +1008,7 @@ def test_main_shared_scan(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    *,
     explicit_roots: bool,
 ) -> None:
     """Verify recursive discovery and a single scan of overlapping directories."""
@@ -1065,7 +1079,9 @@ def test_main_command_not_found(
         "parse_args",
         lambda: _make_args(directories=[tmp_path], exec_cmd=["nonexistent_bin"]),
     )
-    monkeypatch.setattr(git_rexec.cli, "discover_repos", lambda *_a: {tmp_path})
+    monkeypatch.setattr(
+        git_rexec.cli, "discover_repos", lambda *_a, **_kwargs: {tmp_path}
+    )
     monkeypatch.setattr("shutil.which", lambda _cmd, **_kw: None)
     with pytest.raises(SystemExit) as exc_info:
         git_rexec.cli.command_line_interface()
@@ -1122,7 +1138,9 @@ def test_main_if_exec_command_not_found(
             directories=[tmp_path], print=True, if_exec="missing_filter"
         ),
     )
-    monkeypatch.setattr(git_rexec.cli, "discover_repos", lambda *_a: {tmp_path})
+    monkeypatch.setattr(
+        git_rexec.cli, "discover_repos", lambda *_a, **_kwargs: {tmp_path}
+    )
     monkeypatch.setattr("shutil.which", lambda _cmd, **_kw: None)
     with pytest.raises(SystemExit) as exc_info:
         git_rexec.cli.command_line_interface()
@@ -1164,7 +1182,9 @@ def test_main_worker_failure(
         lambda: _make_args(directories=[tmp_path], parallel=True, exec_cmd=["git"]),
     )
     monkeypatch.setattr("shutil.which", lambda _cmd, **_kw: "/usr/bin/git")
-    monkeypatch.setattr(git_rexec.cli, "discover_repos", lambda *_a: {tmp_path})
+    monkeypatch.setattr(
+        git_rexec.cli, "discover_repos", lambda *_a, **_kwargs: {tmp_path}
+    )
     monkeypatch.setattr(
         git_rexec.cli,
         "execute_parallel_tasks",
@@ -1186,6 +1206,7 @@ def test_main_print_modes(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    *,
     print_flag: bool,
     print0_flag: bool,
     expected_end: str,
@@ -1207,11 +1228,13 @@ def test_main_print_modes(
             if_exec="true",
         ),
     )
-    monkeypatch.setattr(git_rexec.cli, "discover_repos", lambda *_a: {tmp_path})
+    monkeypatch.setattr(
+        git_rexec.cli, "discover_repos", lambda *_a, **_kwargs: {tmp_path}
+    )
     monkeypatch.setattr(
         git_rexec.cli,
         "execute_parallel_tasks",
-        lambda *_a: [git_rexec.command_execution.RepoContext(path=tmp_path)],
+        lambda *_a, **_kwargs: [git_rexec.command_execution.RepoContext(path=tmp_path)],
     )
 
     with pytest.raises(SystemExit) as exc_info:
@@ -1234,7 +1257,9 @@ def test_main_parallel_execution_with_error(
         ),
     )
     monkeypatch.setattr("shutil.which", lambda _cmd, **_kw: "/usr/bin/git")
-    monkeypatch.setattr(git_rexec.cli, "discover_repos", lambda *_a: {tmp_path})
+    monkeypatch.setattr(
+        git_rexec.cli, "discover_repos", lambda *_a, **_kwargs: {tmp_path}
+    )
 
     p_res = git_rexec.command_execution.CommandResult(
         command=["git", "status"], returncode=1, stdout="dirty\n"
@@ -1242,7 +1267,7 @@ def test_main_parallel_execution_with_error(
     monkeypatch.setattr(
         git_rexec.cli,
         "execute_parallel_tasks",
-        lambda *_a: [
+        lambda *_a, **_kwargs: [
             git_rexec.command_execution.RepoContext(
                 path=tmp_path, parallel_result=p_res
             )
@@ -1285,11 +1310,13 @@ def test_main_foreground_execution(
         ),
     )
     monkeypatch.setattr("shutil.which", lambda _cmd, **_kw: "/usr/bin/git")
-    monkeypatch.setattr(git_rexec.cli, "discover_repos", lambda *_a: {tmp_path})
+    monkeypatch.setattr(
+        git_rexec.cli, "discover_repos", lambda *_a, **_kwargs: {tmp_path}
+    )
     monkeypatch.setattr(
         git_rexec.cli,
         "execute_parallel_tasks",
-        lambda *_a: [git_rexec.command_execution.RepoContext(path=tmp_path)],
+        lambda *_a, **_kwargs: [git_rexec.command_execution.RepoContext(path=tmp_path)],
     )
 
     with patch("subprocess.check_call", side_effect=side_effect):
@@ -1355,7 +1382,7 @@ def test_has_ignore_marker(tmp_path: Path, kind: str) -> None:
     "marker_first", [False, True], ids=["git-first", "marker-first"]
 )
 def test_git_find_repo_marker_precedes_repository_detection(
-    tmp_path: Path, git_file: bool, marker_first: bool
+    tmp_path: Path, *, git_file: bool, marker_first: bool
 ) -> None:
     """Exclude marked repositories regardless of directory entry order."""
     repo = tmp_path / "repo"
@@ -1367,7 +1394,7 @@ def test_git_find_repo_marker_precedes_repository_detection(
     (repo / ".git-rexec-ignore").touch()
     original_scandir = os.scandir
 
-    def ordered_scandir(path: Path) -> Any:
+    def ordered_scandir(path: Path) -> object:
         """Supply a controlled entry order for the marked repository.
 
         :param path: Directory to scan.
@@ -1418,7 +1445,7 @@ def test_git_find_repo_marked_start(tmp_path: Path, marker_location: str) -> Non
 @pytest.mark.parametrize("inside_repository", [False, True])
 @pytest.mark.parametrize("marker_location", ["start", "ancestor"])
 def test_discover_repos_marked_start(
-    tmp_path: Path, inside_repository: bool, marker_location: str
+    tmp_path: Path, *, inside_repository: bool, marker_location: str
 ) -> None:
     """Honor starting markers through Git lookup and traversal entry points."""
     root = tmp_path / "root"
@@ -1431,7 +1458,10 @@ def test_discover_repos_marked_start(
     backend.toplevel.return_value = root if inside_repository else None
 
     assert (
-        git_rexec.git_discovery.discover_repos(backend, [start], 1, [], False) == set()
+        git_rexec.git_discovery.discover_repos(
+            backend, [start], 1, [], include_sub_repos=False
+        )
+        == set()
     )
 
 
@@ -1468,7 +1498,9 @@ def test_get_sub_repos_filters_marked_targets(
     assert git_rexec.git_discovery.get_sub_repos(backend, source) == {allowed}
     expected = {allowed} if kind == "worktree" else {source, allowed}
     assert (
-        git_rexec.git_discovery.discover_repos(backend, [source], 2, [], True)
+        git_rexec.git_discovery.discover_repos(
+            backend, [source], 2, [], include_sub_repos=True
+        )
         == expected
     )
 
@@ -1495,13 +1527,19 @@ def test_discover_repos_skips_marked_source(tmp_path: Path) -> None:
 @pytest.mark.parametrize("parallel", [False, True])
 @pytest.mark.parametrize("option", [None, "-x", "--exit-on-error"])
 def test_exit_on_error(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, parallel: bool, option: str | None
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    parallel: bool,
+    option: str | None,
 ) -> None:
     """Run exactly one failing command with either alias, or all by default."""
     repos = {tmp_path / name for name in ("first", "second", "third")}
     for repo in repos:
         repo.mkdir()
-    monkeypatch.setattr(git_rexec.cli, "discover_repos", lambda *_args: repos)
+    monkeypatch.setattr(
+        git_rexec.cli, "discover_repos", lambda *_args, **_kwargs: repos
+    )
     flags = ["-p"] if parallel else []
     if option:
         flags.append(option)
@@ -1524,7 +1562,9 @@ def test_exit_on_error_filter(
     repos = {tmp_path / name for name in ("skip", "run")}
     for repo in repos:
         repo.mkdir()
-    monkeypatch.setattr(git_rexec.cli, "discover_repos", lambda *_args: repos)
+    monkeypatch.setattr(
+        git_rexec.cli, "discover_repos", lambda *_args, **_kwargs: repos
+    )
     predicate = "from pathlib import Path; raise SystemExit(Path.cwd().name == 'skip')"
     check = shlex.join([sys.executable, "-c", predicate])
     script = "from pathlib import Path; Path('ran').touch()"

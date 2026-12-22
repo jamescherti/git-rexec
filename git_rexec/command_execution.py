@@ -85,8 +85,21 @@ def command_exists(command: str, cwd: Path | None = None) -> bool:
     return bool(shutil.which(command))
 
 
+def _command_not_found_result(cmd_list: list[str]) -> CommandResult:
+    """Build the result reported when the command binary cannot be found.
+
+    :param cmd_list: The command list that could not be executed.
+    :return: A CommandResult with the 127 exit status and error text.
+    """
+    return CommandResult(
+        command=cmd_list,
+        returncode=EXIT_COMMAND_NOT_FOUND,
+        stderr=f"Error: Command not found: '{cmd_list[0]}'\n",
+    )
+
+
 def run_command_get_output(
-    repo_path: Path, cmd_list: list[str], capture: bool = True
+    repo_path: Path, cmd_list: list[str], *, capture: bool = True
 ) -> CommandResult:
     """Execute a shell command within a specific directory.
 
@@ -100,7 +113,8 @@ def run_command_get_output(
 
     try:
         if not command_exists(cmd_list[0], cwd=repo_path):
-            raise FileNotFoundError(cmd_list[0])
+            return _command_not_found_result(cmd_list)
+
         proc: subprocess.CompletedProcess[str] = subprocess.run(
             cmd_list,
             cwd=repo_path,
@@ -119,11 +133,7 @@ def run_command_get_output(
             stderr=proc.stderr or "",
         )
     except FileNotFoundError:
-        return CommandResult(
-            command=cmd_list,
-            returncode=EXIT_COMMAND_NOT_FOUND,
-            stderr=f"Error: Command not found: '{cmd_list[0]}'\n",
-        )
+        return _command_not_found_result(cmd_list)
     except OSError as err:
         return CommandResult(
             command=cmd_list,
@@ -176,6 +186,7 @@ def execute_parallel_tasks(
     exec_parallel: list[str] | None,
     if_exec: list[str] | None,
     max_workers: int,
+    *,
     exit_on_error: bool = False,
 ) -> list[RepoContext]:
     """Run discovery and parallel execution tasks.

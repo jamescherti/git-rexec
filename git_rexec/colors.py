@@ -36,11 +36,13 @@ try:
 except ImportError:
     HAS_COLORAMA = False
 
+    # The fallback must keep colorama's exact positional signature (mypy
+    # compares both variants), so the boolean-trap warnings are suppressed.
     def colorama_init(
-        autoreset: bool = False,
-        convert: bool | None = None,
-        strip: bool | None = None,
-        wrap: bool = True,
+        autoreset: bool = False,  # noqa: FBT001, FBT002
+        convert: bool | None = None,  # noqa: FBT001
+        strip: bool | None = None,  # noqa: FBT001
+        wrap: bool = True,  # noqa: FBT001, FBT002
     ) -> None:
         """Provide a no-op fallback when colorama is unavailable."""
 
