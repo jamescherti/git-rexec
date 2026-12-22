@@ -44,6 +44,10 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install .[test]
 
-      - name: Run tests
+      - name: Install GNU make (Windows)
+        if: runner.os == 'Windows'
+        run: choco install --no-progress make
+
+      - name: Run checks
         shell: sh
-        run: sh run_tests.sh
+        run: make check
