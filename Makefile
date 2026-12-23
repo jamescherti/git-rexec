@@ -25,20 +25,17 @@ export PYTHONPATH := $(CURDIR)
 
 SOURCES := git_rexec/*.py tests/*.py
 
-.PHONY: all check test lint format-check typecheck coverage-clean
-
+.PHONY: all check test ruff_check format-check typecheck coverage-clean
 all: check
-
-# Run every quality gate: formatting, lint, types, tests.
-check: format-check lint typecheck test
+check: format-check ruff_check typecheck test
 
 # --- Static analysis ---
 
+ruff_check:
+	ruff check $(SOURCES)
+
 format-check:
 	ruff format --check $(SOURCES)
-
-lint:
-	ruff check $(SOURCES)
 
 typecheck:
 	mypy $(SOURCES)
@@ -46,8 +43,7 @@ typecheck:
 # --- Tests ---
 
 test: coverage-clean
-	$(PYTHON) -m pytest -p no:libtmux -v --cov=. --cov-report=term-missing \
-		--cov-report=json tests
+	pytest
 
 # Remove stale coverage data so each test run measures only the current run.
 COVERAGE_FILES := .coverage coverage.json
